@@ -16,8 +16,8 @@ Kullanıcı afet öncesi ve sonrası uydu görüntüsünü verir. Prototip şunl
 
 - Arda Mutluşahinoğlu ([@ardammutlu](https://github.com/ardammutlu))
 - Elif Yaren Talaz ([@elifyarentalaz](https://github.com/elifyarentalaz))
-- Kübra Kurban
-- Büşra Hilal Uysal
+- Kübra Kurban ([@kubra14](https://github.com/kubra14))
+- Büşra Hilal Uysal ([@busrahilal](https://github.com/busrahilal))
 
 ## Kurulum
 
