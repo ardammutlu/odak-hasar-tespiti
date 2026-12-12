@@ -1,0 +1,23 @@
+torch>=2.5
+numpy
+pillow
+opencv-python-headless
+matplotlib
+streamlit>=1.40
+streamlit-folium>=0.22
+folium
+shapely>=2.0
+geopandas>=1.0
+pyproj
+osmnx>=2.0
+networkx
+scikit-learn
+onnx
+onnxruntime
+onnxscript
+qrcode[pil]
+pandas
+bayesian-torch
+tifffile
+# İsteğe bağlı (yalnızca sam2_masks.py, GPU önerilir):
+#   pip install "git+https://github.com/facebookresearch/sam2.git" huggingface_hub

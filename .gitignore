@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.DS_Store
+# büyük veri ve eğitim çıktıları (depoda yok; README'deki adımlarla üretilir)
+data/xbd/
+data/xbd_prep/
+data/soft/
+runs/
+# OSM önbelleği: yol grafları depoda, ham HTTP önbelleği değil
+data/cache/http/
+results/*.before_run.json

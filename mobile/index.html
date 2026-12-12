@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ODAK · Telefonda Hasar Tespiti</title>
+<style>
+  :root { --bg:#0f1720; --card:#17212c; --fg:#e8eef4; --mut:#8ea0b2; --acc:#3fa7ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:16px; border-bottom:1px solid #243140; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  header p { margin:0; color:var(--mut); font-size:13px; }
+  main { padding:12px; display:grid; gap:12px; max-width:760px; margin:auto; }
+  .card { background:var(--card); border-radius:12px; padding:12px; }
+  label { display:block; font-size:13px; color:var(--mut); margin:6px 0 4px; }
+  input[type=file] { width:100%; color:var(--fg); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:10px; padding:12px 16px; font-size:16px; width:100%; }
+  button:disabled { opacity:.5; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  canvas { width:100%; aspect-ratio:1; background:#000; border-radius:8px; image-rendering:pixelated; }
+  .cap { font-size:12px; color:var(--mut); text-align:center; margin-top:2px; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; text-align:center; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { font-size:12px; color:var(--mut); }
+  .ok { color:#2ecc40; } .bad { color:#ff6b6b; }
+  .legend span { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 10px; }
+  #log { font-size:12px; color:var(--mut); white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛰️ ODAK · Telefonda (uç cihaz) hasar tespiti</h1>
+  <p>Öğrenci model bu telefonun işlemcisinde çalışır (onnxruntime-web, WebAssembly). Görüntüler sunucuya gönderilmez.</p>
+</header>
+<main>
+  <div class="card">
+    <label>Afet öncesi görüntü (pre)</label>
+    <input id="pre" type="file" accept="image/*">
+    <label>Afet sonrası görüntü (post)</label>
+    <input id="post" type="file" accept="image/*">
+    <div class="row" style="margin-top:8px">
+      <label style="margin:0">MC geçiş sayısı T: <b id="tval">10</b></label>
+      <input id="T" type="range" min="1" max="20" value="10" style="flex:1">
+    </div>
+    <div class="row">
+      <label style="margin:0"><input type="radio" name="fit" value="crop" checked> Merkezden 256×256 kırp (çözünürlük korunur — önerilen)</label>
+      <label style="margin:0"><input type="radio" name="fit" value="resize"> 256×256'ya küçült</label>
+    </div>
+    <div style="margin-top:10px"><button id="run" disabled>Model yükleniyor…</button></div>
+  </div>
+
+  <div class="card stats">
+    <div class="stat"><b id="sTotal">—</b><span>Toplam (T geçiş) ms</span></div>
+    <div class="stat"><b id="sPass">—</b><span>Geçiş başına ms</span></div>
+    <div class="stat"><b id="sFps">—</b><span>FPS (MC dâhil) · hedef ≥ 15</span></div>
+  </div>
+
+  <div class="card">
+    <div class="grid">
+      <div><canvas id="cPre" width="256" height="256"></canvas><div class="cap">Afet öncesi</div></div>
+      <div><canvas id="cPost" width="256" height="256"></canvas><div class="cap">Afet sonrası</div></div>
+      <div><canvas id="cDmg" width="256" height="256"></canvas><div class="cap">Hasar haritası</div></div>
+      <div><canvas id="cUnc" width="256" height="256"></canvas><div class="cap">Belirsizlik (karşılıklı bilgi)</div></div>
+    </div>
+    <div class="cap legend"><span style="background:#2ecc40"></span>Hasarsız<span style="background:#ffa500"></span>Hasarlı<span style="background:#e61e1e"></span>Yıkık</div>
+  </div>
+  <div class="card" id="log"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+<script>
+const S = 256, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
+const COLORS = [null, [46, 204, 64], [255, 165, 0], [230, 30, 30]];
+const $ = (id) => document.getElementById(id);
+const log = (m) => { $("log").textContent += m + "\n"; };
+let session = null;
+
+$("T").oninput = () => $("tval").textContent = $("T").value;
+
+async function init() {
+  try {
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+    session = await ort.InferenceSession.create("student.onnx", { executionProviders: ["wasm"] });
+    log("Model yüklendi. Girdiler: " + session.inputNames.join(", ") + " · Çıktılar: " + session.outputNames.join(", "));
+    log("Cihaz: " + navigator.userAgent);
+    log("WASM iş parçacığı: " + ort.env.wasm.numThreads);
+    $("run").disabled = false; $("run").textContent = "▶ Analiz et";
+  } catch (e) {
+    $("run").textContent = "Model yüklenemedi";
+    log("HATA: " + e + "\nmobile/student.onnx var mı? (python export_onnx.py)");
+  }
+}
+
+async function drawInput(file, canvas) {
+  const bmp = await createImageBitmap(file);
+  const ctx = canvas.getContext("2d");
+  const fit = document.querySelector("input[name=fit]:checked").value;
+  ctx.clearRect(0, 0, S, S);
+  if (fit === "crop") {
+    const sx = Math.max(0, (bmp.width - S) / 2), sy = Math.max(0, (bmp.height - S) / 2);
+    ctx.drawImage(bmp, sx, sy, Math.min(S, bmp.width), Math.min(S, bmp.height), 0, 0, Math.min(S, bmp.width), Math.min(S, bmp.height));
+  } else {
+    ctx.drawImage(bmp, 0, 0, S, S);
+  }
+  return ctx.getImageData(0, 0, S, S);
+}
+
+function toTensor(img) {
+  const d = img.data, n = S * S, f = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++)
+    for (let c = 0; c < 3; c++) f[c * n + i] = (d[i * 4 + c] / 255 - MEAN[c]) / STD[c];
+  return new ort.Tensor("float32", f, [1, 3, S, S]);
+}
+
+const sig = (x) => 1 / (1 + Math.exp(-x));
+
+function ramp(v) { // basit "magma" benzeri renk
+  v = Math.max(0, Math.min(1, v));
+  return [Math.round(255 * Math.min(1, v * 1.6)), Math.round(255 * Math.max(0, v * 1.4 - 0.4)), Math.round(255 * (0.35 + 0.4 * v - 0.3 * v * v))];
+}
+
+$("run").onclick = async () => {
+  if (!$("pre").files[0] || !$("post").files[0]) { alert("İki görüntüyü de seçin."); return; }
+  $("run").disabled = true; $("run").textContent = "Çalışıyor…";
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const preImg = await drawInput($("pre").files[0], $("cPre"));
+    const postImg = await drawInput($("post").files[0], $("cPost"));
+    const feeds = { pre: toTensor(preImg), post: toTensor(postImg) };
+    const T = +$("T").value, n = S * S;
+
+    await session.run(feeds); // ısınma (ölçüme dâhil değil)
+
+    const bSum = new Float32Array(n), cSum = new Float32Array(3 * n), hSum = new Float32Array(n);
+    let total = 0;
+    for (let t = 0; t < T; t++) {
+      const t0 = performance.now();
+      const out = await session.run(feeds);
+      total += performance.now() - t0;
+      const b = out.building.data, d = out.damage.data;
+      for (let i = 0; i < n; i++) {
+        bSum[i] += sig(b[i]);
+        const p1 = sig(d[i]), p2 = Math.min(p1, sig(d[n + i]));
+        const c = [1 - p1, p1 - p2, p2];
+        let h = 0;
+        for (let k = 0; k < 3; k++) { cSum[k * n + i] += c[k]; if (c[k] > 1e-8) h -= c[k] * Math.log(c[k]); }
+        hSum[i] += h;
+      }
+    }
+
+    const dmg = new ImageData(new Uint8ClampedArray(postImg.data), S, S);
+    const unc = new ImageData(S, S);
+    const counts = [0, 0, 0, 0];
+    const L3 = Math.log(3);
+    for (let i = 0; i < n; i++) {
+      const bp = bSum[i] / T;
+      const c = [cSum[i] / T, cSum[n + i] / T, cSum[2 * n + i] / T];
+      let H = 0; for (const p of c) if (p > 1e-8) H -= p * Math.log(p);
+      const mi = Math.max(0, H - hSum[i] / T) / L3;
+      const cls = bp > 0.5 ? 1 + c.indexOf(Math.max(...c)) : 0;
+      counts[cls]++;
+      if (cls) for (let k = 0; k < 3; k++) dmg.data[i * 4 + k] = 0.45 * dmg.data[i * 4 + k] + 0.55 * COLORS[cls][k];
+      const col = ramp(mi * 4); // görünürlük için ölçek
+      unc.data.set([...col, 255], i * 4);
+    }
+    $("cDmg").getContext("2d").putImageData(dmg, 0, 0);
+    $("cUnc").getContext("2d").putImageData(unc, 0, 0);
+
+    const fps = 1000 / total;
+    $("sTotal").textContent = total.toFixed(0);
+    $("sPass").textContent = (total / T).toFixed(1);
+    $("sFps").textContent = fps.toFixed(1);
+    $("sFps").className = fps >= 15 ? "ok" : "bad";
+    const bld = counts[1] + counts[2] + counts[3] || 1;
+    log(`T=${T} · toplam ${total.toFixed(1)} ms · geçiş ${(total / T).toFixed(1)} ms · FPS ${fps.toFixed(2)} · ` +
+        `hasarsız %${(100 * counts[1] / bld).toFixed(1)}, hasarlı %${(100 * counts[2] / bld).toFixed(1)}, yıkık %${(100 * counts[3] / bld).toFixed(1)}`);
+  } catch (e) {
+    log("HATA: " + e);
+  }
+  $("run").disabled = false; $("run").textContent = "▶ Tekrar çalıştır";
+};
+
+init();
+</script>
+</body>
+</html>

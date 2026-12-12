@@ -1,0 +1,132 @@
+{
+  "_not": "paper sütunu: Hertel vd. (2025). 3 sınıflı metrikler Tablo 4 (xBD, Deney 3 MOPED, yazarların %20'lik bölümlemesi); parametre/GFLOPs Tablo 5 ve Bölüm 5.1. Makalede F1 xView2 (%78.4) yalnızca 4 sınıflı şemada ve resmi test bölümünde raporlanır; 3 sınıflı ağırlıklı F1 ile karıştırmayın. Diğer sütunları yalnızca kendi ölçümlerinizle doldurun.",
+  "comparison": [
+    {
+      "metric": "F1 (ağırlıklı, %) — 3 sınıf",
+      "paper": 89.4,
+      "reproduced": 65.71,
+      "proposed": 67.32
+    },
+    {
+      "metric": "F1 (makro, %) — 3 sınıf",
+      "paper": 83.8,
+      "reproduced": 49.92,
+      "proposed": 50.61
+    },
+    {
+      "metric": "F1 Hasarsız (%)",
+      "paper": 94.1,
+      "reproduced": 70.31,
+      "proposed": 72.14
+    },
+    {
+      "metric": "F1 Hasarlı (%)",
+      "paper": 69.7,
+      "reproduced": 19.42,
+      "proposed": 14.82
+    },
+    {
+      "metric": "F1 Yıkık (%)",
+      "paper": 87.5,
+      "reproduced": 60.03,
+      "proposed": 64.88
+    },
+    {
+      "metric": "ECE (M=15)",
+      "paper": null,
+      "reproduced": 0.1054,
+      "proposed": 0.1204
+    },
+    {
+      "metric": "NLL",
+      "paper": null,
+      "reproduced": 0.6271,
+      "proposed": 0.5793
+    },
+    {
+      "metric": "Parametre (M)",
+      "paper": 3.3,
+      "reproduced": 4.05,
+      "proposed": 1.24
+    },
+    {
+      "metric": "GMAC / GFLOPs (tek geçiş; makale 'GFLOPs' der, sayım yöntemi belirtilmemiş)",
+      "paper": 19.7,
+      "reproduced": 6.05,
+      "proposed": 0.4258
+    },
+    {
+      "metric": "MC geçiş sayısı",
+      "paper": 100,
+      "reproduced": 100,
+      "proposed": 10
+    },
+    {
+      "metric": "FPS (256x256 karo, MC dâhil, batch'li MC, Apple M2)",
+      "paper": null,
+      "reproduced": 0.64,
+      "proposed": 22.52
+    }
+  ],
+  "ablation": [
+    {
+      "name": "1. Baseline (KD'siz öğrenci, CE)",
+      "f1_weighted": 67.14,
+      "f1_macro": 54.66,
+      "ece": 0.009,
+      "nll": 0.525
+    },
+    {
+      "name": "2. KD + CrossEntropy",
+      "f1_weighted": 66.35,
+      "f1_macro": 51.99,
+      "ece": 0.127,
+      "nll": 0.631
+    },
+    {
+      "name": "3. KD + CORAL (SAM 2 yok)",
+      "f1_weighted": 67.32,
+      "f1_macro": 50.61,
+      "ece": 0.1204,
+      "nll": 0.579
+    },
+    {
+      "name": "4. Tam sistem (KD + CORAL + SAM 2)",
+      "f1_weighted": null,
+      "f1_macro": null,
+      "ece": null
+    }
+  ],
+  "speed": [
+    {
+      "device": "Öğrenci · M2 GPU",
+      "params_M": 1.24,
+      "gmac_single": 0.426,
+      "ms_T1": 14.86,
+      "ms_T10_sequential": 141.63,
+      "ms_T10_batched": 44.4,
+      "fps_mc": 22.52,
+      "trained_weights": true
+    },
+    {
+      "device": "Öğrenci · M2 CPU",
+      "params_M": 1.24,
+      "gmac_single": 0.426,
+      "ms_T1": 37.83,
+      "ms_T10_sequential": 397.48,
+      "ms_T10_batched": 154.4,
+      "fps_mc": 6.48,
+      "trained_weights": true
+    },
+    {
+      "device": "Öğretmen · M2 GPU",
+      "params_M": 4.047,
+      "gmac_single": 6.051,
+      "ms_T1": 32.88,
+      "ms_T100_sequential": 3348.51,
+      "ms_T100_batched": 1570.07,
+      "fps_mc": 0.64,
+      "trained_weights": true
+    }
+  ]
+}
