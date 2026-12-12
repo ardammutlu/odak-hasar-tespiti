@@ -3,6 +3,7 @@
 BIL028 Görüntü İşleme · Ödev 2 + Proje prototipi. Makale (TR/EN) ve deney raporu ayrıca BYS'ye yüklenmiştir.
 
 **Demo videosu:** https://youtu.be/LZ0UJQjhLQc
+
 Temel makale: Hertel vd. (2025), *BayeSiamMTL*, JAG 143, 104759 — DOI: 10.1016/j.jag.2025.104759
 
 Kullanıcı afet öncesi ve sonrası uydu görüntüsünü verir. Prototip şunları gösterir:
