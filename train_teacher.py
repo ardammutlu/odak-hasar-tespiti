@@ -144,8 +144,8 @@ def main():
         def val_step(m, b, acc):
             seg, d = forward(args, m, b["pre"], b["post"])  # Bayesyen ise tek örnek (hızlı doğrulama)
             vl = dmg_loss(d, b)
-            if args.stage == "bayes" and args.finetune_unet:  # UNet de güncelleniyorsa model seçimi bina kaybını da görsün
-                vl = vl + building_loss(seg, b["bld"])
+            if args.stage == "bayes":  # yalnızca günlüğe; seçim ölçütü 2. aşamayla aynı (hasar kaybı)
+                acc["bld"] = acc.get("bld", 0) + building_loss(seg, b["bld"]).item()
             acc["loss"] = acc.get("loss", 0) + vl.item()
             acc["n"] = acc.get("n", 0) + 1
             pred = torch.where(torch.sigmoid(seg[:, 0]) > 0.5, to_class_probs(d).argmax(1) + 1, 0)
@@ -153,8 +153,11 @@ def main():
 
         def fin(acc):
             s = scores_from_confusion(acc["cm"])
-            return {"val_loss": acc["loss"] / max(acc["n"], 1), "val_f1_weighted": s["f1_weighted"],
-                    "val_f1_macro": s["f1_macro"], "val_f1_loc": s["f1_loc"]}
+            out = {"val_loss": acc["loss"] / max(acc["n"], 1), "val_f1_weighted": s["f1_weighted"],
+                   "val_f1_macro": s["f1_macro"], "val_f1_loc": s["f1_loc"]}
+            if "bld" in acc:
+                out["val_bld"] = acc["bld"] / max(acc["n"], 1)
+            return out
 
     val_step.finalize = fin
     tl = DataLoader(tr, batch_size=args.batch, num_workers=args.workers, pin_memory=torch.cuda.is_available(), shuffle=False, drop_last=True,

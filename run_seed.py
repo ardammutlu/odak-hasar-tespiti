@@ -5,6 +5,7 @@ kaldığı yerden devam eder.
   python run_seed.py --seed 11 --store /content/drive/MyDrive/ODAK
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -22,6 +23,7 @@ PRESETS = {
     "smoke": {"seg": 1, "det": 1, "bayes": 1, "student": 2, "steps": 2, "pat": 10, "val": 2,
               "Tsoft": 2, "Tteach": 2, "T": 2, "batch": 4},
 }
+BAYES_LR = 1e-4  # 3. aşama eğitilmiş öğretmene ince ayardır; 1e-3 hasar başarısını düşürüyordu
 STUDENTS = {"s1_baseline": ("ce", False), "s2_kd_ce": ("ce", True), "s4_coral": ("coral", False),
             "s3_kd_coral": ("coral", True)}
 
@@ -64,6 +66,10 @@ def main():
            "--patience", c["pat"], "--batch", c["batch"], "--max-val-batches", c["val"], "--workers", a.workers,
            *amp, *extra)
 
+    cfg = os.path.join(S, "teacher_bayes", "config.json")
+    if os.path.exists(cfg) and json.load(open(cfg))["lr"] != BAYES_LR:
+        sys.exit(f"Bu tohumun 3. aşaması eski ayarla bitirilmiş. {S} içindeki teacher_bayes, soft ve s1-s4 "
+                 f"klasörleri ile {R} klasörünün adını değiştirip yeniden çalıştırın.")
     students_left = [r for r in STUDENTS if not os.path.exists(os.path.join(S, r, "DONE"))]
     if students_left or not os.path.exists(os.path.join(S, "teacher_bayes", "DONE")):
         build_cache(a.prep, os.path.join(a.work, "cache"))
@@ -71,7 +77,7 @@ def main():
     train("öğretmen 2/3: hasar", "teacher_det", "train_teacher.py", c["det"], "--stage", "det",
           "--init", best("teacher_seg"))
     train("öğretmen 3/3: Bayesyen", "teacher_bayes", "train_teacher.py", c["bayes"], "--stage", "bayes",
-          "--finetune-unet", "--init", best("teacher_det"))
+          "--finetune-unet", "--lr", BAYES_LR, "--init", best("teacher_det"))
 
     kd_left = [r for r, (_, kd) in STUDENTS.items() if kd and not os.path.exists(os.path.join(S, r, "DONE"))]
     if kd_left and not os.path.exists(os.path.join(soft, "DONE")):

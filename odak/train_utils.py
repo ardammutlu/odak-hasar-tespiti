@@ -37,9 +37,15 @@ def _state_slots(d):
     return [os.path.join(d, f"state_{i}.pt") for i in (0, 1)]
 
 
-def load_state(dirs):
+def recipe(args) -> dict:
+    """Sonucu değiştiren ayarlar. Farklı ayarla yazılmış bir kayıttan devam edilmez."""
+    return {"lr": args.lr, "batch": args.batch, "steps": args.steps_per_epoch, "select": "hasar"
+            if getattr(args, "stage", "") in ("det", "bayes") else "toplam"}
+
+
+def load_state(dirs, want: dict):
     """Klasörlerdeki en yeni sağlam durum dosyası. İki yuva dönüşümlü yazıldığı için yarım kalan bir
-    kopya öncekini bozmaz."""
+    kopya öncekini bozmaz. Ayarları 'want' ile aynı olmayan kayıtlar atlanır."""
     best = None
     for d in filter(None, dirs):
         for p in _state_slots(d):
@@ -47,6 +53,9 @@ def load_state(dirs):
                 try:
                     s = torch.load(p, map_location="cpu", weights_only=False)
                 except Exception:  # yarım kalmış dosya
+                    continue
+                if s.get("recipe") != want:
+                    print(f"Eski ayarla yapılmış kayıt atlandı: {p} (epoch {s['epoch']})", flush=True)
                     continue
                 if best is None or s["epoch"] > best[0]["epoch"]:
                     best = (s, d)
@@ -94,7 +103,7 @@ def fit(model, params, train_loader, val_loader, train_step, val_step, args, sav
     scaler = torch.amp.GradScaler("cuda", enabled=args.amp)
     log = "log.csv"
     if args.resume:
-        found = load_state([args.out, args.mirror])
+        found = load_state([args.out, args.mirror], recipe(args))
         if found:
             st, src = found
             if src != args.out:
@@ -155,7 +164,7 @@ def fit(model, params, train_loader, val_loader, train_step, val_step, args, sav
         else:
             bad += 1
         if args.resume or args.mirror:
-            torch.save({"epoch": ep, "best": best, "bad": bad, "header": header, "model": model.state_dict(),
+            torch.save({"epoch": ep, "recipe": recipe(args), "best": best, "bad": bad, "header": header, "model": model.state_dict(),
                         "opt": opt.state_dict(), "sched": sched.state_dict(), "scaler": scaler.state_dict(),
                         "log": open(log_path).read(),
                         "best_pt": open(os.path.join(args.out, "best.pt"), "rb").read()}, _state_slots(args.out)[ep % 2])

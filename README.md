@@ -81,7 +81,7 @@ Hiperparametre varsayılanları Hertel vd. Tablo 3'ten alındı: Adam 1e-3, plat
 
 ### Tam veri ve 3 tohumla deneyler (Google Colab)
 
-[`colab/ODAK_dergi.ipynb`](https://colab.research.google.com/github/ardammutlu/odak-hasar-tespiti/blob/main/colab/ODAK_dergi.ipynb) defteri bütün deneyleri T4 GPU'da çalıştırır. Kayıtlar Google Drive'a yazılır; oturum kapanırsa eğitim kaldığı yerden devam eder. Aynı işi komut satırından yapmak için:
+[`colab/ODAK_dergi.ipynb`](https://colab.research.google.com/github/ardammutlu/odak-hasar-tespiti/blob/main/colab/ODAK_dergi.ipynb) defteri bütün deneyleri T4 GPU'da çalıştırır. Kayıtlar Google Drive'a yazılır; oturum kapanırsa eğitim kaldığı yerden devam eder. Bu deneylerde öğretmenin 3. aşaması (ince ayar) 1e-3 yerine 1e-4 öğrenme oranıyla yapılır ve model 2. aşamadaki gibi doğrulama hasar kaybına göre seçilir; 1e-3 küçük bir doğrulama denemesinde hasar F1'ini düşürdü. Aynı işi komut satırından yapmak için:
 
 ```bash
 python prepare_xbd.py --xbd <xBD> --out data/xbd_prep --train-splits train --val-mode region
