@@ -12,6 +12,7 @@ import time
 import numpy as np
 import torch
 
+from .data import to_device
 from .inference import pick_device
 
 
@@ -79,10 +80,6 @@ def add_common_args(ap):
     return ap
 
 
-def _to(batch, device):
-    return {k: v.to(device, non_blocking=True) if torch.is_tensor(v) else v for k, v in batch.items()}
-
-
 def fit(model, params, train_loader, val_loader, train_step, val_step, args, save_fn):
     """train_step(model, batch) -> (loss, dict); val_step(model, batch) -> dict(loss=..., + birikimler).
     val sonuçlarını 'finalize' fonksiyonu özetler (val_step.finalize(acc) -> dict, 'score' anahtarı)."""
@@ -124,7 +121,7 @@ def fit(model, params, train_loader, val_loader, train_step, val_step, args, sav
         for i, batch in enumerate(train_loader):
             if i >= args.steps_per_epoch:
                 break
-            batch = _to(batch, device)
+            batch = to_device(batch, device)
             loss, parts = train_step(model, batch)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
@@ -140,7 +137,7 @@ def fit(model, params, train_loader, val_loader, train_step, val_step, args, sav
             for i, batch in enumerate(val_loader):
                 if i >= args.max_val_batches:
                     break
-                val_step(model, _to(batch, device), acc)
+                val_step(model, to_device(batch, device), acc)
         va = val_step.finalize(acc)
         sched.step(va["val_loss"])
         row = {"epoch": ep, **tr, **va, "lr": opt.param_groups[0]["lr"], "sec": round(time.time() - t0, 1)}

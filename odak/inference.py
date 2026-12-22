@@ -82,9 +82,10 @@ def mc_forward(model, pre: torch.Tensor, post: torch.Tensor, T: int = 10, batche
 
 
 @torch.no_grad()
-def mc_mean(model, pre: torch.Tensor, post: torch.Tensor, T: int, amp: bool = False):
+def mc_mean(model, pre: torch.Tensor, post: torch.Tensor, T: int, amp: bool = False, must: torch.Tensor | None = None):
     """B karo için T bağımsız MC geçişinin ortalaması, tamamı cihazda (tam test seti ve yumuşak etiketler için).
-    Öğretmende belirlenimci UNet bir kez çalışır. Dönüş: bina [B,H,W], sınıf [B,3,H,W] (cihaz üzerinde)."""
+    Öğretmende belirlenimci UNet bir kez çalışır. must [B] verilirse öğretmenin kod çözücüsü yalnızca must olan ya
+    da bina tahmini içeren karolarda örneklenir; diğer karolarda sınıf olasılığı hiçbir sonuca girmez (1/3 döner). Dönüş: bina [B,H,W], sınıf [B,3,H,W] (cihaz üzerinde)."""
     device = next(model.parameters()).device.type
     model.eval()
     set_mc(model, T > 1)
@@ -94,8 +95,18 @@ def mc_mean(model, pre: torch.Tensor, post: torch.Tensor, T: int, amp: bool = Fa
         if hasattr(model, "unet"):
             fpre, fpost = model.unet.enc(pre), model.unet.enc(post)
             bld = torch.sigmoid(model.unet.seg(fpre)[:, 0].float())
-            for _ in range(T):
-                cls = cls + to_class_probs(model.decoder(fpre, fpost).float())
+            need = None
+            if must is not None:
+                need = torch.nonzero(must.to(device) | (bld > 0.5).flatten(1).any(1))[:, 0]
+                fpre, fpost = [f[need] for f in fpre], [f[need] for f in fpost]
+            if need is None or len(need):
+                for _ in range(T):
+                    cls = cls + to_class_probs(model.decoder(fpre, fpost).float())
+            if need is not None:
+                full = torch.full((len(bld), 3, *bld.shape[1:]), T / 3, device=bld.device)
+                if len(need):
+                    full[need] = cls
+                cls = full
         else:
             bld = 0.0
             for _ in range(T):

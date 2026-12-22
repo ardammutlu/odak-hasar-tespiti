@@ -72,13 +72,15 @@ def main():
             if k + 4 < len(todo):
                 ahead.append(ex.submit(read, todo[k + 4]))
             torch.manual_seed(a.seed * 100_003 + i)  # görüntü başına tohum: devam edilince de aynı sonuç
-            b, c = mc_mean(model, pre, post, a.T, a.amp)
             H, W = gt.shape
+            m = (gt >= 1) & (gt <= 3)
+            t = pre.shape[-1]
+            must = torch.from_numpy(m.reshape(H // t, t, W // t, t).any((1, 3)).ravel())
+            b, c = mc_mean(model, pre, post, a.T, a.amp, must)
             b = from_tiles(b[:, None], H, W)[0]
             c = from_tiles(c, H, W)
             pred = torch.where(b > 0.5, c.argmax(0) + 1, 0).cpu().numpy()
             R["cm"][i] = confusion4(gt, pred)
-            m = (gt >= 1) & (gt <= 3)
             if m.any():
                 p = c.cpu().numpy()[:, m]
                 y = gt[m].astype(np.int64) - 1

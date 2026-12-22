@@ -157,9 +157,9 @@ def main():
                     "val_f1_macro": s["f1_macro"], "val_f1_loc": s["f1_loc"]}
 
     val_step.finalize = fin
-    tl = DataLoader(tr, batch_size=args.batch, num_workers=args.workers, shuffle=False, drop_last=True,
+    tl = DataLoader(tr, batch_size=args.batch, num_workers=args.workers, pin_memory=torch.cuda.is_available(), shuffle=False, drop_last=True,
                     persistent_workers=args.workers > 0)
-    vl = DataLoader(va, batch_size=args.batch, num_workers=args.workers, shuffle=False)
+    vl = DataLoader(va, batch_size=args.batch, num_workers=args.workers, pin_memory=torch.cuda.is_available(), shuffle=False)
     n_par = sum(p.numel() for p in model.parameters())
     print(f"Aşama={args.stage} · parametre={n_par / 1e6:.2f} M · eğitilen={sum(p.numel() for p in params) / 1e6:.2f} M · "
           f"eğitim örn/epoch={args.steps_per_epoch * args.batch} · doğrulama karo={len(va)}")

@@ -13,6 +13,8 @@ import time
 
 import torch
 
+from odak.data import build_cache
+
 # (epoch, adım/epoch). Erken durdurma sabrı 'pat'. Seçimler doğrulama setiyle yapılır, test yalnızca en sonda.
 PRESETS = {
     "full": {"seg": 20, "det": 20, "bayes": 15, "student": 30, "steps": 500, "pat": 10, "val": 10 ** 6,
@@ -62,6 +64,9 @@ def main():
            "--patience", c["pat"], "--batch", c["batch"], "--max-val-batches", c["val"], "--workers", a.workers,
            *amp, *extra)
 
+    students_left = [r for r in STUDENTS if not os.path.exists(os.path.join(S, r, "DONE"))]
+    if students_left or not os.path.exists(os.path.join(S, "teacher_bayes", "DONE")):
+        build_cache(a.prep, os.path.join(a.work, "cache"))
     train("öğretmen 1/3: bina", "teacher_seg", "train_teacher.py", c["seg"], "--stage", "seg", "--seg-data", "xbd")
     train("öğretmen 2/3: hasar", "teacher_det", "train_teacher.py", c["det"], "--stage", "det",
           "--init", best("teacher_seg"))

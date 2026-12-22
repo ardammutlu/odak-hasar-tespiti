@@ -4,10 +4,14 @@ from __future__ import annotations
 import csv
 import glob
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch.utils.data import Dataset
 
 from .inference import MEAN, STD
@@ -53,6 +57,92 @@ def _geometric(arrs: list[np.ndarray], rng: np.random.Generator) -> list[np.ndar
     return out
 
 
+# ------------------------------------------------------------------ hızlı okuma (blok deposu)
+B = 64  # blok kenarı: 256'lık kırpma en çok 5x5 blok okur
+
+
+def _save_npy(path: str, a: np.ndarray) -> None:
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "wb") as f:
+        np.save(f, a)
+    os.replace(tmp, path)
+
+
+def _to_blocks(a: np.ndarray) -> np.ndarray:
+    H, W, C = a.shape
+    return np.ascontiguousarray(a.reshape(H // B, B, W // B, B, C).transpose(0, 2, 1, 3, 4))
+
+
+def _read_blocks(m: np.ndarray, y0: int, x0: int, c: int) -> np.ndarray:
+    by, bx = y0 // B, x0 // B
+    s = np.asarray(m[by:(y0 + c - 1) // B + 1, bx:(x0 + c - 1) // B + 1])
+    n, k = s.shape[:2]
+    s = s.transpose(0, 2, 1, 3, 4).reshape(n * B, k * B, -1)
+    return s[y0 - by * B:y0 - by * B + c, x0 - bx * B:x0 - bx * B + c]
+
+
+def cache_image(r: dict, prep: str, cache: str) -> None:
+    """Bir görüntüyü depoya yazar: <stem>.blk.npy (öncesi, sonrası, bina, hasar) ve <stem>.dmg.npy (hasarlı/yıkık
+    piksellerin sıra numaraları; hasar odaklı kırpma için)."""
+    p = os.path.join(cache, r["stem"])
+    if os.path.exists(p + ".blk.npy"):
+        return
+    rd = lambda s: _read_rgb(os.path.join(r["img_dir"], f"{r['stem']}_{s}_disaster.png"))
+    m = [cv2.imread(os.path.join(prep, "masks", f"{r['stem']}_{k}.png"), cv2.IMREAD_GRAYSCALE) for k in ("bld", "dmg")]
+    _save_npy(p + ".dmg.npy", np.flatnonzero((m[1] == 2) | (m[1] == 3)).astype(np.int32))
+    _save_npy(p + ".blk.npy", _to_blocks(np.dstack([rd("pre"), rd("post"), *m])))
+
+
+def build_cache(prep: str, cache: str, splits=("train", "val"), workers: int | None = None) -> None:
+    os.makedirs(cache, exist_ok=True)
+    for f in glob.glob(os.path.join(cache, "*.npy")):  # eski biçim
+        if not f.endswith((".blk.npy", ".dmg.npy")):
+            os.remove(f)
+    rows = [r for r in csv.DictReader(open(os.path.join(prep, "index.csv"))) if r["split"] in splits]
+    todo = [r for r in rows if not os.path.exists(os.path.join(cache, r["stem"] + ".blk.npy"))]
+    if todo:
+        t = time.time()
+        with ThreadPoolExecutor(workers or os.cpu_count() or 2) as ex:
+            for k, _ in enumerate(ex.map(lambda r: cache_image(r, prep, cache), todo), 1):
+                if k % 500 == 0:
+                    print(f"görüntü deposu {k}/{len(todo)}", flush=True)
+        print(f"Görüntü deposu hazır: {len(todo)} görüntü, {(time.time() - t) / 60:.1f} dk", flush=True)
+
+
+_K = {k: torch.from_numpy(np.outer(*[cv2.getGaussianKernel(k, 0, cv2.CV_32F)[:, 0]] * 2)) for k in (3, 5)}
+
+
+def to_device(b: dict, device: str) -> dict:
+    """Batch'i cihaza taşır. Depodan gelen uint8 batch'te fotometrik artırma ve normalizasyon burada,
+    GPU'da yapılır (_photometric ve _norm ile aynı işlem)."""
+    b = {k: v.to(device, non_blocking=True) if torch.is_tensor(v) else v for k, v in b.items()}
+    if "raw" not in b:
+        return b
+    raw, aug = b.pop("raw"), b.pop("aug").cpu()
+    out = {}
+    for j, name in enumerate(("pre", "post")):
+        x = raw[..., 3 * j:3 * j + 3].permute(0, 3, 1, 2).float()
+        for i in range(len(x)):
+            on, c, br, k = aug[i, j].tolist()
+            if on:
+                m = x[i].mean()
+                x[i] = (x[i] - m) * c + m + br
+            if k:
+                k = int(k)
+                w = _K[k].to(x).expand(3, 1, k, k)
+                x[i] = F.conv2d(F.pad(x[i][None], [k // 2] * 4, mode="reflect"), w, groups=3)[0]
+            if on or k:
+                x[i] = x[i].clamp(0, 255).floor()
+        t = lambda a: torch.from_numpy(a).to(x).view(1, 3, 1, 1)
+        out[name] = (x / 255.0 - t(MEAN)) / t(STD)
+    dmg = raw[..., 7].long()
+    valid = (dmg >= 1) & (dmg <= 3)
+    out.update(bld=raw[..., 6].long(), dmg4=dmg, y=torch.where(valid, dmg - 1, 0), dmask=valid.float())
+    if "soft" in b:
+        out["teacher"] = b.pop("soft").permute(0, 3, 1, 2).float() / 255.0
+    return {**b, **out}
+
+
 class XBDTiles(Dataset):
     """prepare_xbd.py çıktısından 256x256 karolar.
 
@@ -61,13 +151,15 @@ class XBDTiles(Dataset):
     masks='poly' (xBD poligonları) | 'sam2' (sam2_masks.py çıktısı; yoksa poligona düşer).
     soft_dir: make_soft_labels.py çıktısı (öğretmen eşik olasılıkları) — KD için. .npz (tam görüntü) ya da
               .npy (--sparse: yalnızca geçerli bina pikselleri).
-    cache: verilirse görüntüler bir kez açılıp .npy olarak saklanır; kırpmalar diskten doğrudan okunur.
+    cache: verilirse görüntü ve maskeler blok deposundan okunur (build_cache); __getitem__ uint8 döndürür,
+           kalan işlemler to_device ile GPU'da yapılır. Çıktı, cache'siz yolla aynıdır.
     """
 
     def __init__(self, prep: str, split: str, masks: str = "poly", crop: int = 256, train: bool = True,
                  soft_dir: str | None = None, samples_per_epoch: int | None = None, oversample: bool = True,
                  disasters: list[str] | None = None, cache: str | None = None):
         rows = [r for r in csv.DictReader(open(os.path.join(prep, "index.csv"))) if r["split"] == split]
+        assert not (cache and masks == "sam2"), "cache yalnızca xBD poligon maskeleriyle kullanılır"
         self.cache, self._rng = cache, None
         if cache:
             os.makedirs(cache, exist_ok=True)
@@ -90,18 +182,49 @@ class XBDTiles(Dataset):
     def __len__(self):
         return self.n if self.train else len(self.grid)
 
-    def _images(self, r):
-        rd = lambda s: _read_rgb(os.path.join(r["img_dir"], f"{r['stem']}_{s}_disaster.png"))
-        if not self.cache:
-            return rd("pre"), rd("post")
-        p = os.path.join(self.cache, f"{r['stem']}.npy")
-        if not os.path.exists(p):
-            tmp = f"{p}.{os.getpid()}.tmp"
-            with open(tmp, "wb") as f:
-                np.save(f, np.concatenate([rd("pre"), rd("post")], 2))
-            os.replace(tmp, p)
-        a = np.load(p, mmap_mode="r")
-        return a[..., :3], a[..., 3:]
+    def _raw(self, i, rng, y0=0, x0=0):
+        """Depodan kırpma. rng çağrılarının sırası cache'siz yolla aynıdır."""
+        r, c = self.rows[i], self.crop
+        p = os.path.join(self.cache, r["stem"])
+        if not os.path.exists(p + ".blk.npy"):
+            cache_image(r, self.prep, self.cache)
+        blk = np.load(p + ".blk.npy", mmap_mode="r")
+        H, W = blk.shape[0] * B, blk.shape[1] * B
+        if rng is not None:
+            hot = np.load(p + ".dmg.npy", mmap_mode="r")
+            if len(hot) and rng.random() < 0.5:
+                y, x = divmod(int(hot[int(rng.integers(len(hot)))]), W)
+                y0 = int(np.clip(y - rng.integers(0, c), 0, H - c))
+                x0 = int(np.clip(x - rng.integers(0, c), 0, W - c))
+            else:
+                y0, x0 = int(rng.integers(0, H - c + 1)), int(rng.integers(0, W - c + 1))
+        arrs = [_read_blocks(blk, y0, x0, c)]
+        if self.soft_dir:
+            q = os.path.join(self.soft_dir, r["stem"])
+            if not os.path.exists(q + ".blk.npy"):
+                _save_npy(q + ".blk.npy", _to_blocks(self._soft(r, _read_blocks(blk, 0, 0, H)[..., 7])))
+            arrs.append(_read_blocks(np.load(q + ".blk.npy", mmap_mode="r"), y0, x0, c))
+        aug = np.zeros((2, 4), np.float32)  # [öncesi/sonrası] x [parlaklık-kontrast var mı, c, b, bulanıklık çekirdeği]
+        if rng is not None:
+            arrs = _geometric(arrs, rng)
+            for t in aug:
+                if rng.random() < 0.5:
+                    t[:3] = 1, rng.uniform(0.8, 1.2), rng.uniform(-0.2, 0.2) * 255
+                if rng.random() < 0.2:
+                    t[3] = int(rng.choice([3, 5]))
+        out = {"raw": torch.from_numpy(np.ascontiguousarray(arrs[0])), "aug": torch.from_numpy(aug)}
+        if self.soft_dir:
+            out["soft"] = torch.from_numpy(np.ascontiguousarray(arrs[1]))
+        return out
+
+    def _soft(self, r, dmg):
+        """Öğretmen eşik olasılıkları, H x W x 2 uint8."""
+        sp = os.path.join(self.soft_dir, f"{r['stem']}.npy")
+        if os.path.exists(sp):
+            soft = np.zeros((*dmg.shape, 2), np.uint8)
+            soft[(dmg >= 1) & (dmg <= 3)] = np.load(sp).T
+            return soft
+        return np.load(os.path.join(self.soft_dir, f"{r['stem']}.npz"))["thr"].transpose(1, 2, 0)
 
     def _generator(self):
         """İşçi başına tek üreteç; tohumu DataLoader'dan (dolayısıyla --seed'den) gelir."""
@@ -112,7 +235,8 @@ class XBDTiles(Dataset):
 
     def _load(self, i):
         r = self.rows[i]
-        pre, post = self._images(r)
+        pre = _read_rgb(os.path.join(r["img_dir"], f"{r['stem']}_pre_disaster.png"))
+        post = _read_rgb(os.path.join(r["img_dir"], f"{r['stem']}_post_disaster.png"))
         suf = "_sam2" if self.masks == "sam2" else ""
         mdir = os.path.join(self.prep, "masks")
         bp, dp = os.path.join(mdir, f"{r['stem']}_bld{suf}.png"), os.path.join(mdir, f"{r['stem']}_dmg{suf}.png")
@@ -123,13 +247,7 @@ class XBDTiles(Dataset):
         dmg = cv2.imread(dp, cv2.IMREAD_GRAYSCALE)
         soft = None
         if self.soft_dir:
-            sp = os.path.join(self.soft_dir, f"{r['stem']}.npy")
-            if os.path.exists(sp):
-                soft = np.zeros((*dmg.shape, 2), np.uint8)
-                soft[(dmg >= 1) & (dmg <= 3)] = np.load(sp).T
-            else:
-                z = np.load(os.path.join(self.soft_dir, f"{r['stem']}.npz"))
-                soft = z["thr"].transpose(1, 2, 0)  # H,W,2 uint8
+            soft = self._soft(r, dmg)
         return pre, post, bld, dmg, soft
 
     def __getitem__(self, idx):
@@ -138,6 +256,8 @@ class XBDTiles(Dataset):
             i = int(rng.choice(len(self.rows), p=self.p))
         else:
             i, y0, x0 = self.grid[idx]
+        if self.cache:
+            return self._raw(i, rng) if self.train else self._raw(i, None, y0, x0)
         pre, post, bld, dmg, soft = self._load(i)
         H, W = bld.shape
         c = self.crop

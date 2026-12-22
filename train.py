@@ -71,8 +71,8 @@ def main():
 
 
     val_step.finalize = fin
-    tl = DataLoader(tr, batch_size=args.batch, num_workers=args.workers, drop_last=True, persistent_workers=args.workers > 0)
-    vl = DataLoader(va, batch_size=args.batch, num_workers=args.workers)
+    tl = DataLoader(tr, batch_size=args.batch, num_workers=args.workers, pin_memory=torch.cuda.is_available(), drop_last=True, persistent_workers=args.workers > 0)
+    vl = DataLoader(va, batch_size=args.batch, num_workers=args.workers, pin_memory=torch.cuda.is_available())
     best = fit(model, model.parameters(), tl, vl, train_step, val_step, args,
                lambda p: save_model(p, model, meta))
     if tr.sam2_missing:
