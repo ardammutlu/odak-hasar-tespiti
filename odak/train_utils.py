@@ -6,6 +6,7 @@ import csv
 import json
 import os
 import random
+import shutil
 import time
 
 import numpy as np
@@ -18,6 +19,45 @@ def seed_all(seed: int = 11) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def forward(args, model, *x):
+    """İleri geçiş; --amp ile CUDA'da yarı duyarlık. Kayıplar her zaman float32 hesaplanır."""
+    if not getattr(args, "amp", False):
+        return model(*x)
+    with torch.autocast("cuda", dtype=torch.float16):
+        out = model(*x)
+    return tuple(o.float() for o in out)
+
+
+# ------------------------------------------------------------------ kesintiden devam (Colab)
+def _state_slots(d):
+    return [os.path.join(d, f"state_{i}.pt") for i in (0, 1)]
+
+
+def load_state(dirs):
+    """Klasörlerdeki en yeni sağlam durum dosyası. İki yuva dönüşümlü yazıldığı için yarım kalan bir
+    kopya öncekini bozmaz."""
+    best = None
+    for d in filter(None, dirs):
+        for p in _state_slots(d):
+            if os.path.exists(p) and os.path.getsize(p) > 0:
+                try:
+                    s = torch.load(p, map_location="cpu", weights_only=False)
+                except Exception:  # yarım kalmış dosya
+                    continue
+                if best is None or s["epoch"] > best[0]["epoch"]:
+                    best = (s, d)
+    return best
+
+
+def mirror(src, dst, names):
+    if dst:
+        os.makedirs(dst, exist_ok=True)
+        for n in names:
+            if os.path.exists(os.path.join(src, n)):
+                shutil.copyfile(os.path.join(src, n), os.path.join(dst, n))
 
 
 def add_common_args(ap):
@@ -30,6 +70,11 @@ def add_common_args(ap):
     ap.add_argument("--max-val-batches", type=int, default=200)
     ap.add_argument("--seed", type=int, default=11)
     ap.add_argument("--device", default=None)
+    ap.add_argument("--amp", action="store_true", help="CUDA'da karma duyarlık")
+    ap.add_argument("--cache", default=None, help="Açılmış görüntüler için yerel klasör (hız)")
+    ap.add_argument("--mirror", default=None, help="Çıktının kopyalanacağı kalıcı klasör (ör. Google Drive)")
+    ap.add_argument("--mirror-min", type=float, default=10, help="Kopyalama aralığı (dakika)")
+    ap.add_argument("--resume", action="store_true", help="Varsa kayıtlı durumdan devam et")
     ap.add_argument("--out", required=True, help="Çıktı klasörü, ör. runs/student_full")
     return ap
 
@@ -48,8 +93,31 @@ def fit(model, params, train_loader, val_loader, train_step, val_step, args, sav
     os.makedirs(args.out, exist_ok=True)
     json.dump(vars(args), open(os.path.join(args.out, "config.json"), "w"), indent=2, ensure_ascii=False)
     log_path = os.path.join(args.out, "log.csv")
-    best, bad, header = float("inf"), 0, None
-    for ep in range(1, args.epochs + 1):
+    best, bad, header, start = float("inf"), 0, None, 1
+    scaler = torch.amp.GradScaler("cuda", enabled=args.amp)
+    log = "log.csv"
+    if args.resume:
+        found = load_state([args.out, args.mirror])
+        if found:
+            st, src = found
+            if src != args.out:
+                mirror(src, args.out, ["best.pt"])
+            with open(log_path, "w") as f:
+                f.write(st["log"])
+            # best.pt bu durumla aynı ana ait olmalı: en iyi ağırlıklar durum dosyasının içindedir
+            with open(os.path.join(args.out, "best.pt"), "wb") as f:
+                f.write(st["best_pt"])
+            model.load_state_dict(st["model"])
+            opt.load_state_dict(st["opt"])
+            sched.load_state_dict(st["sched"])
+            scaler.load_state_dict(st["scaler"])
+            best, bad, header, start = st["best"], st["bad"], st["header"], st["epoch"] + 1
+            seed_all(args.seed * 1000 + start)  # devamda da tekrarlanabilir, ama ilk epoch'ları yinelemeyen akış
+            print(f"Devam: epoch {start} (kaynak: {src})", flush=True)
+    last_mirror = time.time()
+    for ep in range(start, args.epochs + 1):
+        if bad >= args.patience:
+            break
         t0 = time.time()
         model.train()
         tr, n = {}, 0
@@ -59,8 +127,9 @@ def fit(model, params, train_loader, val_loader, train_step, val_step, args, sav
             batch = _to(batch, device)
             loss, parts = train_step(model, batch)
             opt.zero_grad(set_to_none=True)
-            loss.backward()
-            opt.step()
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
             for k, v in {"loss": loss.item(), **parts}.items():
                 tr[k] = tr.get(k, 0.0) + v
             n += 1
@@ -88,7 +157,22 @@ def fit(model, params, train_loader, val_loader, train_step, val_step, args, sav
             save_fn(os.path.join(args.out, "best.pt"))
         else:
             bad += 1
-            if bad >= args.patience:
-                print(f"Erken durdurma: {args.patience} epoch boyunca doğrulama kaybı iyileşmedi.")
-                break
+        if args.resume or args.mirror:
+            torch.save({"epoch": ep, "best": best, "bad": bad, "header": header, "model": model.state_dict(),
+                        "opt": opt.state_dict(), "sched": sched.state_dict(), "scaler": scaler.state_dict(),
+                        "log": open(log_path).read(),
+                        "best_pt": open(os.path.join(args.out, "best.pt"), "rb").read()}, _state_slots(args.out)[ep % 2])
+            if args.mirror and time.time() - last_mirror > 60 * args.mirror_min:
+                mirror(args.out, args.mirror, [f"state_{ep % 2}.pt", log])
+                last_mirror = time.time()
+        if bad >= args.patience:
+            print(f"Erken durdurma: {args.patience} epoch boyunca doğrulama kaybı iyileşmedi.")
+            break
+    # Bitti: önce sonuçlar, en son DONE. Durum dosyaları boşaltılır (Drive kotası).
+    open(os.path.join(args.out, "DONE"), "w").write(time.strftime("%Y-%m-%d %H:%M:%S"))
+    mirror(args.out, args.mirror, ["config.json", log, "best.pt", "DONE"])
+    for d in filter(None, [args.out, args.mirror]):
+        for p in _state_slots(d):
+            if os.path.exists(p):
+                open(p, "wb").close()
     return os.path.join(args.out, "best.pt")

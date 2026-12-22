@@ -24,7 +24,11 @@ from odak.inference import to_class_probs
 from odak.losses import building_loss, ce4_loss, coral_loss
 from odak.metrics import confusion4, scores_from_confusion
 from odak.teacher import BayeSiamTeacher
-from odak.train_utils import add_common_args, fit, seed_all
+from odak.train_utils import add_common_args, fit, forward, seed_all
+
+def seg_only(m):
+    return lambda x: (m.unet.seg(m.unet.enc(x)),)
+
 
 def main():
     ap = add_common_args(argparse.ArgumentParser())
@@ -82,17 +86,17 @@ def main():
             va = OEMBuildings(args.oem, "val", building_id=args.oem_building_id)
             key_img = "img"
         else:
-            tr = XBDTiles(args.prep, "train", args.masks, samples_per_epoch=args.steps_per_epoch * args.batch, disasters=args.disasters)
-            va = XBDTiles(args.prep, "val", args.masks, train=False, disasters=args.disasters)
+            tr = XBDTiles(args.prep, "train", args.masks, samples_per_epoch=args.steps_per_epoch * args.batch, disasters=args.disasters, cache=args.cache)
+            va = XBDTiles(args.prep, "val", args.masks, train=False, disasters=args.disasters, cache=args.cache)
             key_img = "pre"
         params = list(model.unet.parameters())
 
         def train_step(m, b):
-            loss = building_loss(m.unet.seg(m.unet.enc(b[key_img])), b["bld"])
+            loss = building_loss(forward(args, seg_only(m), b[key_img])[0], b["bld"])
             return loss, {}
 
         def val_step(m, b, acc):
-            logit = m.unet.seg(m.unet.enc(b[key_img]))
+            logit = forward(args, seg_only(m), b[key_img])[0]
             acc["loss"] = acc.get("loss", 0) + building_loss(logit, b["bld"]).item()
             acc["n"] = acc.get("n", 0) + 1
             p = (torch.sigmoid(logit[:, 0]) > 0.5)
@@ -107,8 +111,8 @@ def main():
 
     # ------------------------------------------------------------------ aşamalar: det / bayes
     else:
-        tr = XBDTiles(args.prep, "train", args.masks, samples_per_epoch=args.steps_per_epoch * args.batch, disasters=args.disasters)
-        va = XBDTiles(args.prep, "val", args.masks, train=False, disasters=args.disasters)
+        tr = XBDTiles(args.prep, "train", args.masks, samples_per_epoch=args.steps_per_epoch * args.batch, disasters=args.disasters, cache=args.cache)
+        va = XBDTiles(args.prep, "val", args.masks, train=False, disasters=args.disasters, cache=args.cache)
         if args.stage == "det" or not args.finetune_unet:
             for p in model.unet.parameters():
                 p.requires_grad_(False)
@@ -124,7 +128,7 @@ def main():
         def train_step(m, b):
             if not args.finetune_unet or args.stage == "det":
                 m.unet.eval()  # dondurulmuş UNet'in BatchNorm istatistikleri sabit kalsın
-            seg, d = m(b["pre"], b["post"])
+            seg, d = forward(args, m, b["pre"], b["post"])
             loss = dmg_loss(d, b)
             parts = {"dmg": loss.item()}
             if args.stage == "bayes":
@@ -138,7 +142,7 @@ def main():
             return loss, parts
 
         def val_step(m, b, acc):
-            seg, d = m(b["pre"], b["post"])  # Bayesyen ise tek örnek (hızlı doğrulama)
+            seg, d = forward(args, m, b["pre"], b["post"])  # Bayesyen ise tek örnek (hızlı doğrulama)
             vl = dmg_loss(d, b)
             if args.stage == "bayes" and args.finetune_unet:  # UNet de güncelleniyorsa model seçimi bina kaybını da görsün
                 vl = vl + building_loss(seg, b["bld"])

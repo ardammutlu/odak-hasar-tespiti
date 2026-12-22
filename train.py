@@ -2,12 +2,12 @@
 
   1. Baseline (KD'siz)         : --head ce
   2. KD + CrossEntropy         : --head ce    --soft data/soft/teacher
-  3. KD + CORAL (SAM 2 yok)    : --head coral --soft data/soft/teacher
-  4. Tam sistem                : --head coral --soft data/soft/teacher --masks sam2
+  3. KD + CORAL                 : --head coral --soft data/soft/teacher
+  4. CORAL (KD yok)            : --head coral
 
 Kayıp: L = L_bina(BCE+Dice) + [α·L_gerçek + (1−α)·T²·L_distill]  (KD yoksa yalnızca L_gerçek)
 Örnek:
-  python train.py --out runs/student_full --head coral --soft data/soft/teacher --masks sam2
+  python train.py --out runs/student_full --head coral --soft data/soft/teacher
 """
 import argparse
 
@@ -20,7 +20,7 @@ from odak.inference import to_class_probs
 from odak.losses import building_loss, student_damage_loss
 from odak.metrics import confusion4, scores_from_confusion
 from odak.model import SiameseFastSCNN, count_gmacs, count_params
-from odak.train_utils import add_common_args, fit, seed_all
+from odak.train_utils import add_common_args, fit, forward, seed_all
 
 def main():
     ap = add_common_args(argparse.ArgumentParser())
@@ -43,19 +43,19 @@ def main():
           f"baş={args.head} · KD={'açık' if args.soft else 'kapalı'} · maske={args.masks}")
 
     tr = XBDTiles(args.prep, "train", args.masks, soft_dir=args.soft,
-                  samples_per_epoch=args.steps_per_epoch * args.batch, disasters=args.disasters)
-    va = XBDTiles(args.prep, "val", "poly", train=False, disasters=args.disasters)  # doğrulama: her zaman xBD poligonları
+                  samples_per_epoch=args.steps_per_epoch * args.batch, disasters=args.disasters, cache=args.cache)
+    va = XBDTiles(args.prep, "val", "poly", train=False, disasters=args.disasters, cache=args.cache)  # doğrulama: her zaman xBD poligonları
 
 
     def train_step(m, b):
-        seg, d = m(b["pre"], b["post"])
+        seg, d = forward(args, m, b["pre"], b["post"])
         lb = building_loss(seg, b["bld"])
         ld, parts = student_damage_loss(d, b["y"], b["dmask"], b.get("teacher"), args.alpha, args.T)
         return args.bld_weight * lb + ld, {"bld": lb.item(), **parts}
 
 
     def val_step(m, b, acc):
-        seg, d = m(b["pre"], b["post"])  # eval modu: dropout kapalı (tek deterministik geçiş)
+        seg, d = forward(args, m, b["pre"], b["post"])  # eval modu: dropout kapalı (tek deterministik geçiş)
         lb = building_loss(seg, b["bld"])
         ld, _ = student_damage_loss(d, b["y"], b["dmask"])
         acc["loss"] = acc.get("loss", 0) + (lb + ld).item()

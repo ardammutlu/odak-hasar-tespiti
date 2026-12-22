@@ -59,13 +59,18 @@ class XBDTiles(Dataset):
     train=True : rastgele kırpma; yıkık/hasarlı içeren görüntüler ve bölgeler aşırı örneklenir.
     train=False: çakışmasız ızgara karolar (doğrulama).
     masks='poly' (xBD poligonları) | 'sam2' (sam2_masks.py çıktısı; yoksa poligona düşer).
-    soft_dir: make_soft_labels.py çıktısı (öğretmen eşik olasılıkları) — KD için.
+    soft_dir: make_soft_labels.py çıktısı (öğretmen eşik olasılıkları) — KD için. .npz (tam görüntü) ya da
+              .npy (--sparse: yalnızca geçerli bina pikselleri).
+    cache: verilirse görüntüler bir kez açılıp .npy olarak saklanır; kırpmalar diskten doğrudan okunur.
     """
 
     def __init__(self, prep: str, split: str, masks: str = "poly", crop: int = 256, train: bool = True,
                  soft_dir: str | None = None, samples_per_epoch: int | None = None, oversample: bool = True,
-                 disasters: list[str] | None = None):
+                 disasters: list[str] | None = None, cache: str | None = None):
         rows = [r for r in csv.DictReader(open(os.path.join(prep, "index.csv"))) if r["split"] == split]
+        self.cache, self._rng = cache, None
+        if cache:
+            os.makedirs(cache, exist_ok=True)
         if disasters:
             rows = [r for r in rows if r["disaster"] in disasters]
         if not rows:
@@ -85,10 +90,29 @@ class XBDTiles(Dataset):
     def __len__(self):
         return self.n if self.train else len(self.grid)
 
+    def _images(self, r):
+        rd = lambda s: _read_rgb(os.path.join(r["img_dir"], f"{r['stem']}_{s}_disaster.png"))
+        if not self.cache:
+            return rd("pre"), rd("post")
+        p = os.path.join(self.cache, f"{r['stem']}.npy")
+        if not os.path.exists(p):
+            tmp = f"{p}.{os.getpid()}.tmp"
+            with open(tmp, "wb") as f:
+                np.save(f, np.concatenate([rd("pre"), rd("post")], 2))
+            os.replace(tmp, p)
+        a = np.load(p, mmap_mode="r")
+        return a[..., :3], a[..., 3:]
+
+    def _generator(self):
+        """İşçi başına tek üreteç; tohumu DataLoader'dan (dolayısıyla --seed'den) gelir."""
+        if self._rng is None:
+            info = torch.utils.data.get_worker_info()
+            self._rng = np.random.default_rng(info.seed if info else torch.initial_seed())
+        return self._rng
+
     def _load(self, i):
         r = self.rows[i]
-        pre = _read_rgb(os.path.join(r["img_dir"], f"{r['stem']}_pre_disaster.png"))
-        post = _read_rgb(os.path.join(r["img_dir"], f"{r['stem']}_post_disaster.png"))
+        pre, post = self._images(r)
         suf = "_sam2" if self.masks == "sam2" else ""
         mdir = os.path.join(self.prep, "masks")
         bp, dp = os.path.join(mdir, f"{r['stem']}_bld{suf}.png"), os.path.join(mdir, f"{r['stem']}_dmg{suf}.png")
@@ -99,12 +123,17 @@ class XBDTiles(Dataset):
         dmg = cv2.imread(dp, cv2.IMREAD_GRAYSCALE)
         soft = None
         if self.soft_dir:
-            z = np.load(os.path.join(self.soft_dir, f"{r['stem']}.npz"))
-            soft = z["thr"].transpose(1, 2, 0)  # H,W,2 uint8
+            sp = os.path.join(self.soft_dir, f"{r['stem']}.npy")
+            if os.path.exists(sp):
+                soft = np.zeros((*dmg.shape, 2), np.uint8)
+                soft[(dmg >= 1) & (dmg <= 3)] = np.load(sp).T
+            else:
+                z = np.load(os.path.join(self.soft_dir, f"{r['stem']}.npz"))
+                soft = z["thr"].transpose(1, 2, 0)  # H,W,2 uint8
         return pre, post, bld, dmg, soft
 
     def __getitem__(self, idx):
-        rng = np.random.default_rng() if self.train else None
+        rng = self._generator() if self.train else None
         if self.train:
             i = int(rng.choice(len(self.rows), p=self.p))
         else:

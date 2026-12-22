@@ -81,6 +81,46 @@ def mc_forward(model, pre: torch.Tensor, post: torch.Tensor, T: int = 10, batche
     return torch.sigmoid(b[:, 0]).float().cpu(), to_class_probs(d.float()).cpu(), ms
 
 
+@torch.no_grad()
+def mc_mean(model, pre: torch.Tensor, post: torch.Tensor, T: int, amp: bool = False):
+    """B karo için T bağımsız MC geçişinin ortalaması, tamamı cihazda (tam test seti ve yumuşak etiketler için).
+    Öğretmende belirlenimci UNet bir kez çalışır. Dönüş: bina [B,H,W], sınıf [B,3,H,W] (cihaz üzerinde)."""
+    device = next(model.parameters()).device.type
+    model.eval()
+    set_mc(model, T > 1)
+    pre, post = pre.to(device), post.to(device)
+    with torch.autocast(device, dtype=torch.float16, enabled=amp and device == "cuda"):
+        cls = 0.0
+        if hasattr(model, "unet"):
+            fpre, fpost = model.unet.enc(pre), model.unet.enc(post)
+            bld = torch.sigmoid(model.unet.seg(fpre)[:, 0].float())
+            for _ in range(T):
+                cls = cls + to_class_probs(model.decoder(fpre, fpost).float())
+        else:
+            bld = 0.0
+            for _ in range(T):
+                b, d = model(pre, post)
+                bld = bld + torch.sigmoid(b[:, 0].float())
+                cls = cls + to_class_probs(d.float())
+            bld = bld / T
+    set_mc(model, False)
+    return bld, cls / T
+
+
+def to_tiles(img: np.ndarray, tile: int = 256) -> torch.Tensor:
+    """HxWx3 uint8 -> çakışmasız karolar [N,3,tile,tile], normalize (H ve W, tile'ın katı olmalı)."""
+    H, W = img.shape[:2]
+    x = (img.astype(np.float32) / 255.0 - MEAN) / STD
+    x = x.reshape(H // tile, tile, W // tile, tile, 3).transpose(0, 2, 4, 1, 3).reshape(-1, 3, tile, tile)
+    return torch.from_numpy(np.ascontiguousarray(x))
+
+
+def from_tiles(t: torch.Tensor, H: int, W: int) -> torch.Tensor:
+    """[N,C,tile,tile] -> [C,H,W] (to_tiles'ın tersi)."""
+    n, c, h, w = t.shape
+    return t.reshape(H // h, W // w, c, h, w).permute(2, 0, 3, 1, 4).reshape(c, H, W)
+
+
 def summarize(bld_T: torch.Tensor, cls_T: torch.Tensor, thr: float = 0.5) -> dict:
     """MC örneklerinden nihai tahmin + belirsizlik.
     - entropy: tahmin entropisi (toplam belirsizlik), [0,1] normalize

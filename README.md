@@ -59,7 +59,7 @@ Tamamı tek komutla: `bash run_all.sh`. Kısa bütçe için: `EPOCHS=15 STEPS=30
 | # | Komut | Ne yapar |
 |---|---|---|
 | 0 | `python prepare_xbd.py --xbd <xBD>` | Bina ve hasar maskelerini çizer; train/val/test listesini oluşturur. Alt küme için `--disasters` ve `--max-per-disaster` kullanın |
-| 0b | `python sam2_masks.py` | SAM 2 ile keskinleştirilmiş eğitim maskelerini üretir (yalnızca train/val). Ablasyon koşulu 4 için gerekir; süre ve donanım kısıtı nedeniyle raporlanan deneylerde çalıştırılmadı |
+| 0b | `python sam2_masks.py` | SAM 2 ile keskinleştirilmiş eğitim maskelerini üretir (yalnızca train/val). İsteğe bağlı; hiçbir raporlanan deneyde kullanılmadı |
 | 1 | `train_teacher.py --stage seg` | Öğretmen UNet'ini bina bölütlemesi için eğitir. Makaleye uygun veri OpenEarthMap'tir (`--oem`); yoksa `--seg-data xbd` kullanın |
 | 2 | `train_teacher.py --stage det` | Deney 1: deterministik fark kod çözücüsünü eğitir |
 | 3 | `train_teacher.py --stage bayes --finetune-unet` | Deney 3: MOPED (δ=0.5) ile Bayesyen Flipout ve çok görevli ince ayar |
@@ -75,9 +75,23 @@ Ablasyon koşulları:
 | 1. Baseline | `--head ce` |
 | 2. KD + CE | `--head ce --soft …` |
 | 3. KD + CORAL | `--head coral --soft …` |
-| 4. Tam sistem | `--head coral --soft … --masks sam2` |
+| 4. CORAL (KD yok) | `--head coral` |
 
 Hiperparametre varsayılanları Hertel vd. Tablo 3'ten alındı: Adam 1e-3, plato durumunda ×0.5 (sabır 5), en fazla 50 epoch, erken durdurma 10, batch 16, seed 11, 100 MC örneği. Raporlanan deneyler hesaplama bütçesi nedeniyle `run_m2.sh` ile kısaltılmış eğitimle (öğretmen 10+10+8 epoch × 200 adım, öğrenciler 15 epoch × 300 adım) Apple M2 üzerinde yapıldı.
+
+### Tam veri ve 3 tohumla deneyler (Google Colab)
+
+[`colab/ODAK_dergi.ipynb`](https://colab.research.google.com/github/ardammutlu/odak-hasar-tespiti/blob/main/colab/ODAK_dergi.ipynb) defteri bütün deneyleri T4 GPU'da çalıştırır. Kayıtlar Google Drive'a yazılır; oturum kapanırsa eğitim kaldığı yerden devam eder. Aynı işi komut satırından yapmak için:
+
+```bash
+python prepare_xbd.py --xbd <xBD> --out data/xbd_prep --train-splits train --val-mode region
+for s in 11 22 33; do python run_seed.py --seed $s --store sonuc; done
+python journal_stats.py --dir sonuc/results
+```
+
+- `run_seed.py`: bir tohum için öğretmen (3 aşama), yumuşak etiketler, 4 öğrenci ve resmî test bölümünün tamamında ölçüm.
+- `--val-mode region`: doğrulama görüntüleri eğitimden ayrı coğrafi hücrelerden seçilir. `overlap.json`, test ve eğitim karolarının yerde ne kadar örtüştüğünü raporlar.
+- `evaluate_full.py`: görüntü başına istatistik saklar. `journal_stats.py`: tohumlar üzerinden ortalama ± std, bölge kümeli bootstrap ile %95 güven aralığı ve eşleştirilmiş farklar.
 
 ### Öğretmen hakkında: BayeSiamMTL kodu yayımlanmadı
 
