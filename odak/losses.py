@@ -57,13 +57,15 @@ def building_loss(logits, target, valid=None):
 
 # ------------------------------------------------------------------ bilgi süzme (KD)
 def class_probs_to_thresholds(p: torch.Tensor) -> torch.Tensor:
-    """(B,3,H,W) sınıf olasılıkları -> (B,2,H,W) eşik aşma olasılıkları [P(y>0), P(y>1)]."""
-    return torch.stack([p[:, 1] + p[:, 2], p[:, 2]], 1)
+    """(B,K,H,W) sınıf olasılıkları -> (B,K-1,H,W) eşik aşma olasılıkları [P(y>0), P(y>1), …]."""
+    return p.flip(1).cumsum(1).flip(1)[:, 1:]
 
 
 def thresholds_to_class_probs(q: torch.Tensor) -> torch.Tensor:
-    q1, q2 = q[:, 0], torch.minimum(q[:, 0], q[:, 1])
-    p = torch.stack([1 - q1, q1 - q2, q2], 1).clamp_min(0)
+    q = [q[:, i] for i in range(q.shape[1])]
+    for i in range(1, len(q)):
+        q[i] = torch.minimum(q[i - 1], q[i])
+    p = torch.stack([1 - q[0], *(a - b for a, b in zip(q, q[1:])), q[-1]], 1).clamp_min(0)
     return p / p.sum(1, keepdim=True).clamp_min(1e-8)
 
 
@@ -88,10 +90,12 @@ def distill_ce(student_logits, teacher_probs, T: float = 4.0, mask=None):
     return _masked_mean(l, mask)
 
 
-def student_damage_loss(logits, y, mask, teacher_thr=None, alpha: float = 0.3, T: float = 4.0):
-    """L_toplam = α·L_gerçek + (1−α)·T²·L_distill  (KD yoksa yalnızca L_gerçek).
-    logits 2 kanal -> CORAL; 3 kanal -> CE."""
-    coral = logits.shape[1] == 2
+def student_damage_loss(logits, y, mask, teacher_thr=None, alpha: float = 0.3, T: float = 4.0, add: float | None = None, coral: bool | None = None):
+    """KD yoksa L_gerçek. KD varsa iki biçim:
+      karışım (add=None): α·L_gerçek + (1−α)·T²·L_distill
+      toplamsal (add=λ) : L_gerçek + λ·T²·L_distill — gerçek etiketin ağırlığı azalmaz.
+    coral: başlığın türü. Verilmezse üç sınıf varsayılır (2 kanal -> CORAL, 3 kanal -> CE)."""
+    coral = logits.shape[1] == 2 if coral is None else coral
     hard = coral_loss(logits, y, mask) if coral else ce_damage_loss(logits, y, mask)
     if teacher_thr is None:
         return hard, {"hard": hard.item()}
@@ -99,5 +103,24 @@ def student_damage_loss(logits, y, mask, teacher_thr=None, alpha: float = 0.3, T
         soft = distill_coral(logits, teacher_thr, T, mask)
     else:
         soft = distill_ce(logits, thresholds_to_class_probs(teacher_thr), T, mask)
-    total = alpha * hard + (1 - alpha) * T ** 2 * soft
+    total = alpha * hard + (1 - alpha) * T ** 2 * soft if add is None else hard + add * T ** 2 * soft
     return total, {"hard": hard.item(), "kd": soft.item()}
+
+
+def distill_building(logits, teacher_p):
+    """Bina bölütleme için KD: öğretmenin bina olasılığına Bernoulli KL (tam eşleşmede 0)."""
+    q = teacher_p.clamp(EPS, 1 - EPS)
+    h = -(q * q.log() + (1 - q) * (1 - q).log())
+    return (F.binary_cross_entropy_with_logits(logits[:, 0], q, reduction="none") - h).mean()
+
+
+def damage_dice(logits, y, mask, coral: bool | None = None):
+    """Hasar sınıflarında Dice: seyrek sınıfların piksel sayısından bağımsız katkısı. Yalnızca batch'te bulunan sınıflar."""
+    coral = logits.shape[1] == 2 if coral is None else coral
+    p = thresholds_to_class_probs(torch.sigmoid(logits)) if coral else torch.softmax(logits, 1)
+    k = p.shape[1]
+    o = F.one_hot(y.clamp(0, k - 1), k).permute(0, 3, 1, 2).float()
+    m = mask[:, None].float()
+    inter, tot, n = (p * o * m).sum((0, 2, 3)), ((p + o) * m).sum((0, 2, 3)), (o * m).sum((0, 2, 3))
+    has = (n > 0).float()
+    return ((1 - (2 * inter + 1) / (tot + 1)) * has).sum() / has.sum().clamp_min(1)

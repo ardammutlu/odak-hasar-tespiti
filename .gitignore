@@ -3,9 +3,14 @@ __pycache__/
 .DS_Store
 # büyük veri ve eğitim çıktıları (depoda yok; README'deki adımlarla üretilir)
 data/xbd/
-data/xbd_prep/
+data/xbd_prep*/
 data/soft/
+data/event_raw/
+data/roads_raw/
 runs/
+work/
+sonuc/
+sekiller/
 # OSM önbelleği: yol grafları depoda, ham HTTP önbelleği değil
 data/cache/http/
 results/*.before_run.json

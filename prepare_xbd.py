@@ -7,6 +7,7 @@ xBD klasör yapısı (xview2.org'dan indirilen):
 Çıktı (--out, varsayılan data/xbd_prep):
   masks/<stem>_bld.png  : bina ayak izi (0/1)
   masks/<stem>_dmg.png  : 0 arka plan, 1 hasarsız, 2 hasarlı (minor+major), 3 yıkık, 255 sınıflandırılmamış
+                          (--classes 4: 1 hasarsız, 2 az hasarlı, 3 ağır hasarlı, 4 yıkık)
   index.csv             : stem, split(train/val/test), img_dir, disaster, sınıf piksel sayıları
 
 Bölümleme: resmi xBD 'test' -> test (Tablo 5 ile karşılaştırma için). train+tier3 -> her olaydan
@@ -30,15 +31,16 @@ import numpy as np
 from shapely import wkt
 
 SUB = {"no-damage": 1, "minor-damage": 2, "major-damage": 2, "destroyed": 3, "un-classified": 255}
+SUB4 = {"no-damage": 1, "minor-damage": 2, "major-damage": 3, "destroyed": 4, "un-classified": 255}  # xView2'nin resmî dereceleri
 
 
-def rasterize(label_path: str, size=(1024, 1024)):
-    lab = json.load(open(label_path))
+def rasterize(label_path: str | dict, size=(1024, 1024), sub=SUB):
+    lab = label_path if isinstance(label_path, dict) else json.load(open(label_path))
     bld = np.zeros(size, np.uint8)
     dmg = np.zeros(size, np.uint8)
     feats = lab["features"]["xy"]
     # Önce sınıflandırılmamışlar, sonra artan hasar: çakışmada daha ağır sınıf kalır
-    cls_of = lambda f: SUB.get(f["properties"].get("subtype", "no-damage"), 1)
+    cls_of = lambda f: sub.get(f["properties"].get("subtype", "no-damage"), 1)
     order = sorted(feats, key=lambda f: -1 if cls_of(f) == 255 else cls_of(f))
     for f in order:
         if f["properties"].get("feature_type", "building") != "building":
@@ -123,7 +125,9 @@ def main():
     ap.add_argument("--val-mode", choices=["random", "region"], default="random",
                     help="region: doğrulama, eğitimden coğrafi olarak ayrı hücrelerden seçilir")
     ap.add_argument("--cell-km", type=float, default=2.0, help="region kipinde hücre kenarı")
+    ap.add_argument("--classes", type=int, choices=[3, 4], default=3, help="4: az ve ağır hasar ayrı (resmî xView2 puanı için)")
     a = ap.parse_args()
+    sub, top = (SUB, 3) if a.classes == 3 else (SUB4, 4)
 
     os.makedirs(os.path.join(a.out, "masks"), exist_ok=True)
     rng = random.Random(a.seed)
@@ -180,12 +184,12 @@ def main():
         return {"region": region_of(stem, disaster, g, a.cell_km), "lon": lon, "lat": lat, "dlon": dlon, "dlat": dlat}
 
     for k, (split, disaster, (stem, lp, img_dir)) in enumerate(plan):
-        bld, dmg = rasterize(lp)
+        bld, dmg = rasterize(lp, sub=sub)
         cv2.imwrite(os.path.join(a.out, "masks", f"{stem}_bld.png"), bld)
         cv2.imwrite(os.path.join(a.out, "masks", f"{stem}_dmg.png"), dmg)
         rows.append({"stem": stem, "split": split, "img_dir": os.path.abspath(img_dir), "label": os.path.abspath(lp),
-                     "disaster": disaster, **geo_cols(stem, disaster, lp), "px_no": int((dmg == 1).sum()), "px_dmg": int((dmg == 2).sum()),
-                     "px_des": int((dmg == 3).sum()), "px_uncl": int((dmg == 255).sum())})
+                     "disaster": disaster, **geo_cols(stem, disaster, lp), "px_no": int((dmg == 1).sum()), "px_dmg": int(((dmg >= 2) & (dmg < top)).sum()),
+                     "px_des": int((dmg == top).sum()), "px_uncl": int((dmg == 255).sum())})
         if (k + 1) % 200 == 0:
             print(f"{k + 1}/{len(plan)}")
     with open(os.path.join(a.out, "index.csv"), "w", newline="") as f:

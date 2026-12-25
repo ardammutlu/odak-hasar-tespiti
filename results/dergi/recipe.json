@@ -1,0 +1,42 @@
+{
+ "ad": "temel",
+ "flags": [],
+ "epochs": 30,
+ "puan": 79.18168429923224,
+ "olcum": {
+  "temel": {
+   "f1_weighted": 81.29160091805717,
+   "f1_macro": 77.0717676804073,
+   "f1_loc": 85.33808473817218,
+   "puan": 79.18168429923224,
+   "flags": [],
+   "epochs": 30,
+   "kazanc": 0.0,
+   "benimsendi": true
+  },
+  "guclu": {
+   "f1_weighted": 80.52123681280025,
+   "f1_macro": 76.04601354075692,
+   "f1_loc": 84.88843717922954,
+   "puan": 78.28362517677859,
+   "flags": [
+    "--aug",
+    "guclu"
+   ],
+   "epochs": 30,
+   "kazanc": -0.8980591224536596,
+   "benimsendi": false
+  },
+  "uzun": {
+   "f1_weighted": 81.59082362062473,
+   "f1_macro": 77.34974286807245,
+   "f1_loc": 85.81462817663467,
+   "puan": 79.4702832443486,
+   "flags": [],
+   "epochs": 60,
+   "kazanc": 0.2885989451163482,
+   "benimsendi": false
+  }
+ },
+ "seed": 11
+}

@@ -36,6 +36,7 @@ def main():
     ap.add_argument("--prep", default="data/xbd_prep")
     ap.add_argument("--masks", choices=["poly", "sam2"], default="poly")
     ap.add_argument("--head", choices=["ce4", "coral"], default="ce4")
+    ap.add_argument("--classes", type=int, choices=[3, 4], default=3, help="prepare_xbd.py --classes ile aynı olmalı")
     ap.add_argument("--seg-data", choices=["oem", "xbd"], default="oem")
     ap.add_argument("--oem", default=None)
     ap.add_argument("--oem-building-id", type=int, default=8)
@@ -49,22 +50,23 @@ def main():
     ap.add_argument("--disasters", nargs="*", default=None)
     args = ap.parse_args()
     seed_all(args.seed)
+    K = args.classes
 
     # ------------------------------------------------------------------ model
     if args.init:
         model, meta = load_model(args.init)
-        assert meta["arch"] == "teacher", "--init bir öğretmen kontrol noktası olmalı"
+        assert meta["arch"] == "teacher" and meta.get("classes", 3) == K, "--init aynı sınıf sayısıyla eğitilmiş bir öğretmen olmalı"
         if meta.get("head") != args.head and args.stage == "det":
             # bölütleme aşamasından gelindiyse kod çözücüyü istenen başlıkla yeniden kur
-            new = BayeSiamTeacher(tuple(meta["ch"]), args.head)
+            new = BayeSiamTeacher(tuple(meta["ch"]), args.head, K)
             new.unet.load_state_dict(model.unet.state_dict())
             model = new
     else:
         if args.stage != "seg":
             raise SystemExit("det/bayes aşamaları için --init gerekli")
-        model = BayeSiamTeacher(head=args.head)
+        model = BayeSiamTeacher(head=args.head, classes=K)
     meta = {"arch": "teacher", "head": args.head, "ch": list(model.unet.ch), "bayesian": False,
-            "stage": args.stage, "masks": args.masks}
+            "stage": args.stage, "masks": args.masks, "classes": K}
 
     if args.stage == "bayes":
         model.make_bayesian(moped=not args.no_moped, delta=args.moped_delta)
@@ -148,8 +150,8 @@ def main():
                 acc["bld"] = acc.get("bld", 0) + building_loss(seg, b["bld"]).item()
             acc["loss"] = acc.get("loss", 0) + vl.item()
             acc["n"] = acc.get("n", 0) + 1
-            pred = torch.where(torch.sigmoid(seg[:, 0]) > 0.5, to_class_probs(d).argmax(1) + 1, 0)
-            acc["cm"] = acc.get("cm", 0) + confusion4(b["dmg4"].cpu().numpy(), pred.cpu().numpy())
+            pred = torch.where(torch.sigmoid(seg[:, 0]) > 0.5, to_class_probs(d, K).argmax(1) + 1, 0)
+            acc["cm"] = acc.get("cm", 0) + confusion4(b["dmg4"].cpu().numpy(), pred.cpu().numpy(), K + 1)
 
         def fin(acc):
             s = scores_from_confusion(acc["cm"])

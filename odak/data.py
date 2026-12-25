@@ -89,7 +89,7 @@ def cache_image(r: dict, prep: str, cache: str) -> None:
         return
     rd = lambda s: _read_rgb(os.path.join(r["img_dir"], f"{r['stem']}_{s}_disaster.png"))
     m = [cv2.imread(os.path.join(prep, "masks", f"{r['stem']}_{k}.png"), cv2.IMREAD_GRAYSCALE) for k in ("bld", "dmg")]
-    _save_npy(p + ".dmg.npy", np.flatnonzero((m[1] == 2) | (m[1] == 3)).astype(np.int32))
+    _save_npy(p + ".dmg.npy", np.flatnonzero((m[1] >= 2) & (m[1] < 255)).astype(np.int32))
     _save_npy(p + ".blk.npy", _to_blocks(np.dstack([rd("pre"), rd("post"), *m])))
 
 
@@ -136,11 +136,40 @@ def to_device(b: dict, device: str) -> dict:
         t = lambda a: torch.from_numpy(a).to(x).view(1, 3, 1, 1)
         out[name] = (x / 255.0 - t(MEAN)) / t(STD)
     dmg = raw[..., 7].long()
-    valid = (dmg >= 1) & (dmg <= 3)
+    valid = (dmg >= 1) & (dmg < 255)
     out.update(bld=raw[..., 6].long(), dmg4=dmg, y=torch.where(valid, dmg - 1, 0), dmask=valid.float())
     if "soft" in b:
         out["teacher"] = b.pop("soft").permute(0, 3, 1, 2).float() / 255.0
     return {**b, **out}
+
+
+def strong_aug(b: dict) -> dict:
+    """to_device çıktısına ek artırma, cihaz üzerinde: öncesi ve sonrası için bağımsız kanal kazancı (ışık ve algılayıcı farkı),
+    ortak ölçek (0,75–1,33; farklı yer örnekleme aralığı) ve en çok 3 piksellik kayma (görüntü eşleme hatası)."""
+    x, y = b["pre"], b["post"]
+    n, dev = len(x), x.device
+    for k in ("pre", "post"):
+        gain, off = 1 + 0.3 * (torch.rand(n, 3, 1, 1, device=dev) - 0.5), 0.4 * (torch.rand(n, 3, 1, 1, device=dev) - 0.5)
+        on = (torch.rand(n, 1, 1, 1, device=dev) < 0.6).float()
+        b[k] = b[k] * (1 + (gain - 1) * on) + off * on
+    if torch.rand(1).item() < 0.5:
+        s = 0.75 + 0.58 * torch.rand(1).item()
+        th = torch.zeros(n, 2, 3, device=dev)
+        th[:, 0, 0] = th[:, 1, 1] = s
+        if s < 1:
+            th[:, :, 2] = (torch.rand(n, 2, device=dev) * 2 - 1) * (1 - s)
+        g = F.affine_grid(th, x.shape, align_corners=False)
+        for k in ("pre", "post"):
+            b[k] = F.grid_sample(b[k], g, padding_mode="reflection", align_corners=False)
+        for k in ("bld", "dmg4", "y", "dmask", "teacher"):  # görüntüyle aynı yansıtma: etiket ve görüntü hep eşleşir
+            if k in b:
+                v = b[k].float() if b[k].ndim == 4 else b[k][:, None].float()
+                v = F.grid_sample(v, g, mode="nearest", padding_mode="reflection", align_corners=False)
+                b[k] = v if b[k].ndim == 4 else v[:, 0].to(b[k].dtype)
+    if torch.rand(1).item() < 0.3:
+        dy, dx = torch.randint(-3, 4, (2,)).tolist()
+        b["post"] = torch.roll(b["post"], (dy, dx), (2, 3))
+    return b
 
 
 class XBDTiles(Dataset):
@@ -171,6 +200,7 @@ class XBDTiles(Dataset):
         self.soft_dir = soft_dir
         self.n = samples_per_epoch or len(rows) * 4
         w = np.array([1.0 + 3.0 * (int(r["px_dmg"]) > 0) + 4.0 * (int(r["px_des"]) > 0) for r in rows])
+        w = w * [float(r.get("area") or 1) for r in rows]  # küçük görüntüler (EBD, 512x512) alanları oranında örneklenir
         self.p = w / w.sum() if oversample else np.full(len(rows), 1 / len(rows))
         self.grid = [(i, y, x) for i in range(len(rows)) for y in range(0, 1024, crop) for x in range(0, 1024, crop)]
         self.sam2_missing = 0
@@ -218,11 +248,15 @@ class XBDTiles(Dataset):
         return out
 
     def _soft(self, r, dmg):
-        """Öğretmen eşik olasılıkları, H x W x 2 uint8."""
+        """Öğretmen eşik olasılıkları, H x W x (K-1) uint8; bina olasılığı da üretilmişse son kanal odur."""
         sp = os.path.join(self.soft_dir, f"{r['stem']}.npy")
         if os.path.exists(sp):
-            soft = np.zeros((*dmg.shape, 2), np.uint8)
-            soft[(dmg >= 1) & (dmg <= 3)] = np.load(sp).T
+            bp = os.path.join(self.soft_dir, f"{r['stem']}_bld.png")  # make_soft_labels.py --bld: öğretmenin bina olasılığı
+            v = np.load(sp)
+            soft = np.zeros((*dmg.shape, len(v) + os.path.exists(bp)), np.uint8)
+            soft[(dmg >= 1) & (dmg < 255), :len(v)] = v.T
+            if soft.shape[2] > len(v):
+                soft[..., -1] = cv2.imread(bp, cv2.IMREAD_GRAYSCALE)
             return soft
         return np.load(os.path.join(self.soft_dir, f"{r['stem']}.npz"))["thr"].transpose(1, 2, 0)
 
@@ -262,7 +296,7 @@ class XBDTiles(Dataset):
         H, W = bld.shape
         c = self.crop
         if self.train:
-            ys, xs = np.nonzero((dmg == 2) | (dmg == 3))
+            ys, xs = np.nonzero((dmg >= 2) & (dmg < 255))
             if len(ys) and rng.random() < 0.5:  # hasarlı bir pikseli içeren kırpma
                 j = int(rng.integers(len(ys)))
                 y0 = int(np.clip(ys[j] - rng.integers(0, c), 0, H - c))
@@ -276,7 +310,7 @@ class XBDTiles(Dataset):
             arrs[0], arrs[1] = _photometric(arrs[0], rng), _photometric(arrs[1], rng)
         pre_c, post_c, bld_c, dmg_c = arrs[:4]
         dmg4 = dmg_c.astype(np.int64)  # 0..3, 255
-        valid = (dmg_c >= 1) & (dmg_c <= 3)
+        valid = (dmg_c >= 1) & (dmg_c < 255)
         y = np.where(valid, dmg_c.astype(np.int64) - 1, 0)
         out = {
             "pre": _norm(pre_c), "post": _norm(post_c),

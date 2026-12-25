@@ -1,0 +1,206 @@
+{
+ "n_closures": 163,
+ "n_clusters": 105,
+ "methods": {
+  "rule": {
+   "auc": 0.92,
+   "ap": 0.198,
+   "same_length": {
+    "hit": 119,
+    "precision": 15.4,
+    "diff": 0.0,
+    "diff_ci": [
+     0.0,
+     0.0
+    ]
+   },
+   "own_threshold": {
+    "hit": 119,
+    "precision": 15.4,
+    "length_pct": 1.63
+   },
+   "chosen": {
+    "AOI04": {
+     "thr": 25
+    },
+    "AOI05": {
+     "thr": 25
+    },
+    "AOI18": {
+     "thr": 25
+    },
+    "AOI12": {
+     "thr": 30
+    },
+    "AOI20": {
+     "thr": 25
+    }
+   }
+  },
+  "slices": {
+   "auc": 0.928,
+   "ap": 0.224,
+   "same_length": {
+    "hit": 105,
+    "precision": 15.4,
+    "diff": -8.6,
+    "diff_ci": [
+     -14.1,
+     -3.8
+    ]
+   },
+   "own_threshold": {
+    "hit": 123,
+    "precision": 13.3,
+    "length_pct": 2.45
+   },
+   "chosen": {
+    "AOI04": {
+     "slice": 40,
+     "buffer": 20,
+     "thr": 90
+    },
+    "AOI05": {
+     "slice": 40,
+     "buffer": 20,
+     "thr": 90
+    },
+    "AOI18": {
+     "slice": 40,
+     "buffer": 20,
+     "thr": 90
+    },
+    "AOI12": {
+     "slice": 40,
+     "buffer": 15,
+     "thr": 90
+    },
+    "AOI20": {
+     "slice": 40,
+     "buffer": 20,
+     "thr": 90
+    }
+   }
+  },
+  "logistic_6": {
+   "auc": 0.953,
+   "ap": 0.196,
+   "same_length": {
+    "hit": 117,
+    "precision": 16.1,
+    "diff": -1.2,
+    "diff_ci": [
+     -5.1,
+     2.5
+    ]
+   },
+   "own_threshold": {
+    "hit": 129,
+    "precision": 9.6,
+    "length_pct": 3.66
+   },
+   "chosen": {
+    "AOI04": {
+     "par": 0.003,
+     "thr": 0.015
+    },
+    "AOI05": {
+     "par": 3,
+     "thr": 0.015
+    },
+    "AOI18": {
+     "par": 0.003,
+     "thr": 0.02
+    },
+    "AOI12": {
+     "par": 0.003,
+     "thr": 0.03
+    },
+    "AOI20": {
+     "par": 0.003,
+     "thr": 0.02
+    }
+   }
+  },
+  "logistic_15": {
+   "auc": 0.957,
+   "ap": 0.193,
+   "same_length": {
+    "hit": 102,
+    "precision": 15.2,
+    "diff": -10.4,
+    "diff_ci": [
+     -18.1,
+     -3.7
+    ]
+   },
+   "own_threshold": {
+    "hit": 134,
+    "precision": 7.5,
+    "length_pct": 4.96
+   },
+   "chosen": {
+    "AOI04": {
+     "par": 0.003,
+     "thr": 0.0075
+    },
+    "AOI05": {
+     "par": 0.003,
+     "thr": 0.0075
+    },
+    "AOI18": {
+     "par": 0.003,
+     "thr": 0.01
+    },
+    "AOI12": {
+     "par": 0.3,
+     "thr": 0.07
+    },
+    "AOI20": {
+     "par": 0.003,
+     "thr": 0.01
+    }
+   }
+  },
+  "boosting_15": {
+   "auc": 0.961,
+   "ap": 0.27,
+   "same_length": {
+    "hit": 93,
+    "precision": 18.1,
+    "diff": -16.0,
+    "diff_ci": [
+     -23.5,
+     -9.1
+    ]
+   },
+   "own_threshold": {
+    "hit": 129,
+    "precision": 9.1,
+    "length_pct": 3.98
+   },
+   "chosen": {
+    "AOI04": {
+     "par": 60,
+     "thr": 0.01
+    },
+    "AOI05": {
+     "par": 60,
+     "thr": 0.015
+    },
+    "AOI18": {
+     "par": 120,
+     "thr": 0.02
+    },
+    "AOI12": {
+     "par": 30,
+     "thr": 0.04
+    },
+    "AOI20": {
+     "par": 120,
+     "thr": 0.03
+    }
+   }
+  }
+ }
+}

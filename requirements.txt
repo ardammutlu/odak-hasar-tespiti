@@ -1,23 +1,27 @@
-torch>=2.5
-numpy
-pillow
-opencv-python-headless
-matplotlib
-streamlit>=1.40
-streamlit-folium>=0.22
-folium
-shapely>=2.0
-geopandas>=1.0
-pyproj
-osmnx>=2.0
-networkx
-scikit-learn
-onnx
-onnxruntime
-onnxscript
-qrcode[pil]
-pandas
-bayesian-torch
-tifffile
+# Demo, testler ve dışa aktarma bu sürümlerle çalıştırıldı (Python 3.12, macOS).
+# Colab'daki eğitimler: PyTorch 2.14.1+cu130, torchvision 0.29.1, NumPy 2.4.6 (colab/ODAK_dergi.ipynb kendi paketlerini kurar).
+torch==2.16.0
+torchvision==0.29.2
+numpy==2.5.5
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
+matplotlib==3.11.2
+streamlit==1.69.0
+streamlit-folium==0.28.1
+folium==1.0.0
+shapely==2.2.0
+geopandas==1.2.1
+pyproj==3.8.0
+osmnx==2.2.0
+networkx==3.7
+scikit-learn==1.10.0
+scipy==1.18.1
+pyshp==3.2.0
+onnx==1.24.0
+onnxruntime==1.32.0
+qrcode[pil]==8.3.1
+pandas==3.1.2
+bayesian-torch==0.5.0
+tifffile==2026.12.12
 # İsteğe bağlı (yalnızca sam2_masks.py, GPU önerilir):
 #   pip install "git+https://github.com/facebookresearch/sam2.git" huggingface_hub

@@ -15,7 +15,8 @@ Makalede belirtilmeyen ve bizim seçtiğimiz ayrıntılar (makalede "Sınırlıl
   * KL ölçekleme katsayısı (minibatch ELBO: KL / N, N = eğitim karosu sayısı),
   * Bayesyen'e çevrilen kısım: kod çözücünün tamamı (makalede +0.6 M parametre; bizde daha fazla).
 
-head='ce4': [arka plan, hasarsız, hasarlı, yıkık] softmax (makaleye sadık, xBD'de 'Invalid' yok).
+head='ce4': [arka plan, hasarsız, hasarlı, yıkık] softmax (makaleye sadık, xBD'de 'Invalid' yok); classes=4 ise xBD'nin dört
+özgün derecesiyle beş kanal.
 head='coral': güncellenmiş öğretmen (önerimiz): yalnızca bina piksellerinde CORAL.
 """
 from __future__ import annotations
@@ -87,11 +88,12 @@ class DiffDecoder(nn.Module):
 
 
 class BayeSiamTeacher(nn.Module):
-    def __init__(self, ch=(16, 32, 64, 128, 192), head="ce4"):
+    def __init__(self, ch=(16, 32, 64, 128, 192), head="ce4", classes=3):
         super().__init__()
-        self.head = head
+        assert head == "ce4" or classes == 3, "CORAL başlığı yalnızca üç sınıflı"
+        self.head, self.num_classes = head, classes
         self.unet = UNet(ch)
-        self.decoder = DiffDecoder(ch, 4, head)
+        self.decoder = DiffDecoder(ch, classes + 1, head)
         self.bayesian = False
 
     def forward(self, pre, post):
